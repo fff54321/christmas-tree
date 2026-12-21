@@ -706,22 +706,67 @@ window.addEventListener('keydown', (e) => {
         function withTimeout(p, ms, label) {
             return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('超时:' + label)), ms))]);
         }
+        let modelBufP = null;
+        function fetchModelBuf(url) {
+            if (modelBufP) return modelBufP;
+            modelBufP = withTimeout(fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }), 90000, 'model-fetch');
+            return modelBufP;
+        }
+        function startLegacyHands() {
+            DET.stage = 'legacy-load';
+            return new Promise((resolve, reject) => {
+                if (window.__LegacyHandsReady) { DET.stage = 'legacy'; resolve(); return; }
+                const s = document.createElement('script');
+                s.src = './hands-assets/hands.js';
+                s.onload = () => {
+                    try {
+                        const hands = new window.Hands({ locateFile: (f) => './hands-assets/' + f });
+                        hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.55, minTrackingConfidence: 0.55, selfieMode: true });
+                        hands.onResults((res) => {
+                            const lm = res && res.multiHandLandmarks && res.multiHandLandmarks[0];
+                            processGestures(lm && lm.length ? { landmarks: [lm] } : { landmarks: [] });
+                            refreshHint();
+                            const dot = document.getElementById('cam-status');
+                            if (dot) dot.classList.toggle('active', !!(lm && lm.length >= 21));
+                        });
+                        window.__LegacyHandsReady = true;
+                        DET.stage = 'legacy';
+                        (function loop() {
+                            if (videoElement && videoElement.readyState >= 2) {
+                                hands.send({ image: videoElement }).catch((e) => { DET.err++; console.warn('legacy', e); });
+                            }
+                            setTimeout(loop, 80);
+                        })();
+                        resolve();
+                    } catch (e) { DET.stage = 'legacy-failed:' + (e && e.message || e); reject(e); }
+                };
+                s.onerror = () => { DET.stage = 'legacy-load-failed'; reject(new Error('legacy load failed')); };
+                document.head.appendChild(s);
+            });
+        }
         async function initMediaPipe() {
             await startCamera();
             try {
                 DET.stage = 'wasm';
-                const v = await withTimeout(FilesetResolver.forVisionTasks("./tasks-vision/wasm"), 15000, 'engine');
-                const opts = (delegate) => ({ baseOptions: { modelAssetPath: "./hand_landmarker.task", delegate: delegate }, runningMode: "VIDEO", numHands: 1 });
-                DET.stage = 'model';
+                const v = await withTimeout(FilesetResolver.forVisionTasks("./tasks-vision/wasm"), 30000, 'engine');
+                DET.stage = 'fetch-model';
+                const buf = await fetchModelBuf("./hand_landmarker.task");
+                const t0 = Date.now();
+                const opts = (delegate) => ({ baseOptions: { modelAssetBuffer: new Uint8Array(buf), delegate: delegate }, runningMode: "VIDEO", numHands: 1 });
                 try { handLandmarker = await withTimeout(HandLandmarker.createFromOptions(v, opts("GPU")), 20000, 'gpu'); }
-                catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); DET.stage = 'model-cpu'; handLandmarker = await withTimeout(HandLandmarker.createFromOptions(v, opts("CPU")), 25000, 'cpu'); }
+                catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); DET.stage = 'model-cpu'; handLandmarker = await withTimeout(HandLandmarker.createFromOptions(v, opts("CPU")), 90000, 'cpu ' + Math.round((Date.now() - t0) / 1000) + 's'); }
                 DET.stage = 'loop';
                 predictWebcam();
+                refreshHint();
             } catch (e) {
                 DET.stage = 'failed:' + ((e && e.message) || e);
-                console.warn('hand model failed', e);
-                setCamState('error', '手势引擎加载失败');
-                setTimeout(() => { refreshHint(); }, 0);
+                console.warn('hand model failed, try legacy', e);
+                try { await startLegacyHands(); refreshHint(); }
+                catch (e2) {
+                    DET.stage += '|legacy:' + ((e2 && e2.message) || e2);
+                    setCamState('error', '手势引擎加载失败');
+                    setTimeout(() => { refreshHint(); }, 0);
+                }
             }
         }
 
