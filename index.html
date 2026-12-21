@@ -217,7 +217,7 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
         };
 
         const STATE = { mode: 'TREE', focusTarget: null, focusType: 0, hand: { detected: false, x: 0, y: 0 }, rotation: { x: 0, y: 0 }, uiVisible: true, cameraVisible: true };
-        const DET = { n: 0, err: 0, msg: '' };
+        const DET = { n: 0, err: 0, msg: '', stage: 'camera', rs: 0, w: 0 };
         let manualRotateState = { x: 0, y: 0 };
         const FONT_STYLES = { 'style1': { font: "'Ma Shan Zheng', cursive", spacing: "4px", shadow: "2px 2px 8px rgba(180,50,50,0.8)", transform: "none" }, 'style2': { font: "'Cinzel', serif", spacing: "6px", shadow: "0 0 20px rgba(255,215,0,0.5)", transform: "none" }, 'style3': { font: "'Great Vibes', cursive", spacing: "1px", shadow: "0 0 15px rgba(255,200,255,0.7)", transform: "none" }, 'style4': { font: "'Monoton', cursive", spacing: "1px", shadow: "0 0 10px #fff", transform: "none" }, 'style5': { font: "'Abril Fatface', cursive", spacing: "0px", shadow: "0 5px 15px rgba(0,0,0,0.8)", transform: "none" } };
 
@@ -633,7 +633,7 @@ window.addEventListener('keydown', (e) => {
                         const g = h.pinch < 0.34 ? '捏合' : (h.reach > 1.55 ? '张开' : (h.reach < 1.25 ? '握拳' : '半开'));
                         return ' · ✋伸展' + h.reach.toFixed(2) + ' 捏合' + h.pinch.toFixed(2) + ' ' + g;
                     }
-                    return ' · 等待手势（张开=散开 / 握拳=聚合）' + (DET.err ? ' · 识别出错' + DET.err : ' · 已检测' + DET.n + '帧');
+                    return ' · 等待手势（张开=散开 / 握拳=聚合）' + (DET.err ? ' · 识别出错' + DET.err : ' · 已检测' + DET.n + '帧') + ' · 阶段' + DET.stage + (DET.w ? ' ' + DET.w + 'px' : '') + (DET.rs ? ' rs' + DET.rs : '');
                 }
                 case 'requesting': return ' · 摄像头连接中…';
                 case 'denied': return ' · 摄像头权限被拒：点『重试』';
@@ -703,21 +703,33 @@ window.addEventListener('keydown', (e) => {
             }
         }
 
+        function withTimeout(p, ms, label) {
+            return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('超时:' + label)), ms))]);
+        }
         async function initMediaPipe() {
             await startCamera();
             try {
-                const v = await FilesetResolver.forVisionTasks("./tasks-vision/wasm");
+                DET.stage = 'wasm';
+                const v = await withTimeout(FilesetResolver.forVisionTasks("./tasks-vision/wasm"), 15000, 'engine');
                 const opts = (delegate) => ({ baseOptions: { modelAssetPath: "./hand_landmarker.task", delegate: delegate }, runningMode: "VIDEO", numHands: 1 });
-                try { handLandmarker = await HandLandmarker.createFromOptions(v, opts("GPU")); }
-                catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); handLandmarker = await HandLandmarker.createFromOptions(v, opts("CPU")); }
+                DET.stage = 'model';
+                try { handLandmarker = await withTimeout(HandLandmarker.createFromOptions(v, opts("GPU")), 20000, 'gpu'); }
+                catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); DET.stage = 'model-cpu'; handLandmarker = await withTimeout(HandLandmarker.createFromOptions(v, opts("CPU")), 25000, 'cpu'); }
+                DET.stage = 'loop';
                 predictWebcam();
-            } catch (e) { console.warn('hand model failed', e); setCamState('error', '手势引擎加载失败'); const g=document.getElementById('gesture-hint'); if(g) g.textContent='⚠ 手势引擎加载失败（网络慢？）→ 刷新重试，或换 Wi-Fi 后点右下角「重试」'; }
+            } catch (e) {
+                DET.stage = 'failed:' + ((e && e.message) || e);
+                console.warn('hand model failed', e);
+                setCamState('error', '手势引擎加载失败');
+                setTimeout(() => { refreshHint(); }, 0);
+            }
         }
 
         (function bindCamRetry() {
             const b = document.getElementById('cam-retry');
             if (b) b.addEventListener('click', () => { if (handLandmarker) startCamera(); else initMediaPipe(); });
             document.addEventListener('pointerdown', () => {
+                if (videoElement && videoElement.paused) { videoElement.play().catch(() => {}); }
                 if (!camStarting && CAM_STATE !== 'live' && CAM_STATE !== 'requesting' && CAM_STATE !== 'idle') {
                     if (!handLandmarker) initMediaPipe(); else startCamera();
                 }
@@ -732,12 +744,13 @@ window.addEventListener('keydown', (e) => {
         let lastDetect=0;
         function predictWebcam(){
             requestAnimationFrame(predictWebcam);
-            if(!videoElement||!handLandmarker||videoElement.readyState<2)return;
+            if(!videoElement||!handLandmarker)return;
+            DET.rs = videoElement.readyState; DET.w = videoElement.videoWidth;
             const now=performance.now();
             if(now-lastDetect<(IS_MOBILE?70:33))return;
             lastDetect=now;
             try{
-                mpCtx.drawImage(videoElement,0,0,mpCanvas.width,mpCanvas.height);
+                if(videoElement.readyState>=2) mpCtx.drawImage(videoElement,0,0,mpCanvas.width,mpCanvas.height);
                 const r=handLandmarker.detectForVideo(mpCanvas,now);
                 DET.n++;
                 processGestures(r);
