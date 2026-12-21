@@ -217,7 +217,8 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
         };
 
         const STATE = { mode: 'TREE', focusTarget: null, focusType: 0, hand: { detected: false, x: 0, y: 0 }, rotation: { x: 0, y: 0 }, uiVisible: true, cameraVisible: true };
-        const DET = { n: 0, err: 0, msg: '', stage: 'camera', rs: 0, w: 0 };
+        const DET = { n: 0, err: 0, msg: '', stage: 'camera', rs: 0, w: 0, activateAt: 0 };
+        window.__DET = DET;
         let manualRotateState = { x: 0, y: 0 };
         const FONT_STYLES = { 'style1': { font: "'Ma Shan Zheng', cursive", spacing: "4px", shadow: "2px 2px 8px rgba(180,50,50,0.8)", transform: "none" }, 'style2': { font: "'Cinzel', serif", spacing: "6px", shadow: "0 0 20px rgba(255,215,0,0.5)", transform: "none" }, 'style3': { font: "'Great Vibes', cursive", spacing: "1px", shadow: "0 0 15px rgba(255,200,255,0.7)", transform: "none" }, 'style4': { font: "'Monoton', cursive", spacing: "1px", shadow: "0 0 10px #fff", transform: "none" }, 'style5': { font: "'Abril Fatface', cursive", spacing: "0px", shadow: "0 5px 15px rgba(0,0,0,0.8)", transform: "none" } };
 
@@ -626,6 +627,9 @@ window.addEventListener('keydown', (e) => {
         let CAM_STATE = 'idle', camStream = null, camStarting = false;
 
         function camHint() {
+            if (MOT.active && !(STATE.hand && STATE.hand.detected)) {
+                return ' · 手势引擎不可用：请左右「挥手」切换' + (MOT.wave ? '（已识别' + MOT.wave + '次）' : '') + (DET.err ? ' · 错误' + DET.err : '');
+            }
             switch (CAM_STATE) {
                 case 'live': {
                     const h = STATE.hand;
@@ -723,6 +727,7 @@ window.addEventListener('keydown', (e) => {
                         const hands = new window.Hands({ locateFile: (f) => './hands-assets/' + f });
                         hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.55, minTrackingConfidence: 0.55, selfieMode: true });
                         hands.onResults((res) => {
+                            DET.n++;
                             const lm = res && res.multiHandLandmarks && res.multiHandLandmarks[0];
                             processGestures(lm && lm.length ? { landmarks: [lm] } : { landmarks: [] });
                             refreshHint();
@@ -731,6 +736,7 @@ window.addEventListener('keydown', (e) => {
                         });
                         window.__LegacyHandsReady = true;
                         DET.stage = 'legacy';
+                        DET.activateAt = Date.now();
                         (function loop() {
                             if (videoElement && videoElement.readyState >= 2) {
                                 hands.send({ image: videoElement }).catch((e) => { DET.err++; console.warn('legacy', e); });
@@ -744,8 +750,10 @@ window.addEventListener('keydown', (e) => {
                 document.head.appendChild(s);
             });
         }
+        window.__startLegacyHands = startLegacyHands;
         async function initMediaPipe() {
             await startCamera();
+            DET.activateAt = Date.now();
             try {
                 DET.stage = 'wasm';
                 const v = await withTimeout(FilesetResolver.forVisionTasks("./tasks-vision/wasm"), 30000, 'engine');
@@ -756,6 +764,7 @@ window.addEventListener('keydown', (e) => {
                 try { handLandmarker = await withTimeout(HandLandmarker.createFromOptions(v, opts("GPU")), 20000, 'gpu'); }
                 catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); DET.stage = 'model-cpu'; handLandmarker = await withTimeout(HandLandmarker.createFromOptions(v, opts("CPU")), 90000, 'cpu ' + Math.round((Date.now() - t0) / 1000) + 's'); }
                 DET.stage = 'loop';
+                DET.activateAt = Date.now();
                 predictWebcam();
                 refreshHint();
             } catch (e) {
@@ -764,7 +773,7 @@ window.addEventListener('keydown', (e) => {
                 try { await startLegacyHands(); refreshHint(); }
                 catch (e2) {
                     DET.stage += '|legacy:' + ((e2 && e2.message) || e2);
-                    setCamState('error', '手势引擎加载失败');
+                    setCamState('live');
                     setTimeout(() => { refreshHint(); }, 0);
                 }
             }
@@ -798,6 +807,7 @@ window.addEventListener('keydown', (e) => {
                 if(videoElement.readyState>=2) mpCtx.drawImage(videoElement,0,0,mpCanvas.width,mpCanvas.height);
                 const r=handLandmarker.detectForVideo(mpCanvas,now);
                 DET.n++;
+                if (MOT.active) { MOT.active = false; DET.stage = DET.stage.replace('+wave', ''); refreshHint(); }
                 processGestures(r);
                 refreshHint();
                 const dot=document.getElementById('cam-status');
@@ -824,6 +834,65 @@ window.addEventListener('keydown', (e) => {
             } else { STATE.hand.detected=false; gCand=''; gCount=0; }
         }
         window.__processGestures=processGestures;
+
+        // ---------- 兜底交互：纯像素“挥手切换”（不依赖任何模型） ----------
+        const MOT = { w: 64, h: 48, prev: null, energy: 0, cx: 0.5, dir: 0, crossings: [], wave: 0, active: false, lastToggle: 0, t0: 0 };
+        const motCanvas = document.createElement('canvas'); motCanvas.width = MOT.w; motCanvas.height = MOT.h;
+        const motCtx = motCanvas.getContext('2d', { willReadFrequently: true });
+        window.__MOT = MOT;
+        function waveToggle() {
+            if (STATE.mode === 'TREE') setMode('SCATTER'); else setMode('TREE');
+        }
+        function waveFeed(src, tMs) {
+            const t = typeof tMs === 'number' ? tMs : performance.now();
+            try { motCtx.drawImage(src, 0, 0, MOT.w, MOT.h); } catch (e) { return MOT.wave; }
+            let d; try { d = motCtx.getImageData(0, 0, MOT.w, MOT.h).data; } catch (e) { return MOT.wave; }
+            const g = new Float32Array(MOT.w * MOT.h);
+            for (let i = 0, p = 0; p < g.length; p++, i += 4) g[p] = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+            if (!MOT.prev) { MOT.prev = g; MOT.t0 = t; return MOT.wave; }
+            let n = 0, sx = 0;
+            for (let p = 0; p < g.length; p++) if (Math.abs(g[p] - MOT.prev[p]) > 26) { n++; sx += p % MOT.w; }
+            MOT.prev = g;
+            MOT.energy = n / g.length;
+            if (n < 45) return MOT.wave;
+            const cx = (sx / n) / MOT.w;
+            const dt = Math.max(30, t - MOT.t0); MOT.t0 = t;
+            const vx = (cx - MOT.cx) / dt;
+            MOT.cx = cx;
+            if (Math.abs(vx) < 0.00018) return MOT.wave;
+            const dir = vx > 0 ? 1 : -1;
+            if (MOT.dir !== 0 && dir !== MOT.dir) {
+                MOT.crossings.push(t);
+                MOT.crossings = MOT.crossings.filter(x => t - x < 1600);
+                if (MOT.crossings.length >= 3 && (!MOT.lastToggle || t - MOT.lastToggle > 2600)) {
+                    MOT.crossings = []; MOT.lastToggle = t; MOT.wave++;
+                    waveToggle();
+                }
+            }
+            MOT.dir = dir;
+            return MOT.wave;
+        }
+        window.__waveFeed = waveFeed;
+        function startWaveFallback() {
+            if (MOT.active) return;
+            MOT.active = true;
+            DET.stage += '+wave';
+            (function loop() {
+                if (!MOT.active) return;
+                if (videoElement && videoElement.readyState >= 2) waveFeed(videoElement);
+                setTimeout(loop, 110);
+            })();
+            refreshHint();
+        }
+        window.__startWaveFallback = startWaveFallback;
+        setInterval(function () {
+            if (!MOT.active && DET.activateAt && Date.now() - DET.activateAt > 9000 && DET.n === 0) startWaveFallback();
+            if (DET.activateAt && DET.n === 0 && Date.now() - DET.activateAt > 15000 && !window.__LegacyHandsReady) {
+                window.__LegacyHandsReady = 'tried';
+                startLegacyHands().catch(function (e) { console.warn('legacy auto failed', e); });
+            }
+            if (MOT.active && STATE.hand && !STATE.hand.detected) refreshHint();
+        }, 2500);
 
         window.setupEvents=()=>{
             window.addEventListener('resize',()=>{camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setSize(window.innerWidth,window.innerHeight);composer.setSize(window.innerWidth,window.innerHeight)});
