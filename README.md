@@ -10,7 +10,7 @@
 
 ## 音乐署名
 
-背景音乐："Dance of the Sugar Plum Fairy" — Kevin MacLeod (https://incompetech.com/)
+背景音乐："Jingle Bells" — Kevin MacLeod (https://incompetech.com/)
 授权：Creative Commons: By Attribution 3.0（https://creativecommons.org/licenses/by/3.0/）
 
 ## 手势模型

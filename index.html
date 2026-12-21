@@ -181,7 +181,7 @@
             #title-container { top: 4%; }
         }
     </style><script type="importmap">
-        { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/", "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm" } }
+        { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/", "@mediapipe/tasks-vision": "./tasks-vision/vision_bundle.mjs" } }
     </script>
 <link rel="preload" as="image" href="photos/p1.jpg"><link rel="preload" as="image" href="photos/p2.jpg"><link rel="preload" as="image" href="photos/p3.jpg"><link rel="preload" as="image" href="photos/p4.jpg"><link rel="preload" as="image" href="photos/p5.jpg"><link rel="preload" as="image" href="photos/p6.jpg"><link rel="preload" as="image" href="photos/p7.jpg"><link rel="preload" as="image" href="photos/p8.jpg"><link rel="preload" as="image" href="photos/p9.jpg"><link rel="preload" as="image" href="photos/p10.jpg"><link rel="preload" as="image" href="photos/p11.jpg"><link rel="preload" as="image" href="photos/p12.jpg"><link rel="preload" as="image" href="photos/p13.jpg"><link rel="preload" as="fetch" href="hand_landmarker.task" fetchpriority="low">
 </head><body><div id="loader"><div class="spinner"></div><div class="loader-text">SYSTEM INITIALIZING</div></div><div id="canvas-container"></div><div id="title-container"><h1 id="display-line1" class="title-line">Merry</h1><h1 id="display-line2" class="title-line">Christmas</h1></div><div id="ui-layer"><div id="top-right-controls"><button class="elegant-btn glass-panel" id="fs-btn" onclick="toggleFullScreen()" style="padding: 6px 12px;">⛶ 全屏显示</button><button class="elegant-btn glass-panel" id="toggle-ui-btn" onclick="toggleUI()" style="padding: 6px 12px;">👁 隐藏界面</button></div><div id="left-sidebar"><div class="top-left-panel glass-panel"><div class="ui-title-main">场景定制</div> 
@@ -206,7 +206,7 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
             snow: { count: 1500, range: 70, speed: 3.5, sizeBase: 0.12, sizeVar: 0.1 }, 
             camera: { z: 50 },
             interaction: { rotationSpeed: 1.4, grabRadius: 0.25 }
-        }, text: {"fontKey":"style1","line1":"Merry","line2":"Christmas","size":100,"color":"#fceea7"}, photos: [{"id":"p1","data":"photos/p1.jpg"},{"id":"p2","data":"photos/p2.jpg"},{"id":"p3","data":"photos/p3.jpg"},{"id":"p4","data":"photos/p4.jpg"},{"id":"p5","data":"photos/p5.jpg"},{"id":"p6","data":"photos/p6.jpg"},{"id":"p7","data":"photos/p7.jpg"},{"id":"p8","data":"photos/p8.jpg"},{"id":"p9","data":"photos/p9.jpg"},{"id":"p10","data":"photos/p10.jpg"},{"id":"p11","data":"photos/p11.jpg"},{"id":"p12","data":"photos/p12.jpg"},{"id":"p13","data":"photos/p13.jpg"}], music: "bgm.mp3"};
+        }, text: {"fontKey":"style1","line1":"Merry","line2":"Christmas","size":100,"color":"#fceea7"}, photos: [{"id":"p1","data":"photos/p1.jpg"},{"id":"p2","data":"photos/p2.jpg"},{"id":"p3","data":"photos/p3.jpg"},{"id":"p4","data":"photos/p4.jpg"},{"id":"p5","data":"photos/p5.jpg"},{"id":"p6","data":"photos/p6.jpg"},{"id":"p7","data":"photos/p7.jpg"},{"id":"p8","data":"photos/p8.jpg"},{"id":"p9","data":"photos/p9.jpg"},{"id":"p10","data":"photos/p10.jpg"},{"id":"p11","data":"photos/p11.jpg"},{"id":"p12","data":"photos/p12.jpg"},{"id":"p13","data":"photos/p13.jpg"}], music: "bgm.mp3?v=2"};
 
         let CONFIG = {
             colors: { bg: 0x000000, champagneGold: 0xffd966, deepGreen: 0x03180a, accentRed: 0x990000 },
@@ -698,12 +698,12 @@ window.addEventListener('keydown', (e) => {
         async function initMediaPipe() {
             await startCamera();
             try {
-                const v = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+                const v = await FilesetResolver.forVisionTasks("./tasks-vision/wasm");
                 const opts = (delegate) => ({ baseOptions: { modelAssetPath: "./hand_landmarker.task", delegate: delegate }, runningMode: "VIDEO", numHands: 1 });
                 try { handLandmarker = await HandLandmarker.createFromOptions(v, opts("GPU")); }
                 catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); handLandmarker = await HandLandmarker.createFromOptions(v, opts("CPU")); }
                 predictWebcam();
-            } catch (e) { console.warn('hand model failed', e); }
+            } catch (e) { console.warn('hand model failed', e); setCamState('error', '手势引擎加载失败'); const g=document.getElementById('gesture-hint'); if(g) g.textContent='⚠ 手势引擎加载失败（网络慢？）→ 刷新重试，或换 Wi-Fi 后点右下角「重试」'; }
         }
 
         (function bindCamRetry() {
@@ -775,6 +775,7 @@ if(manualRotateState.x!==0||manualRotateState.y!==0){const s=CONFIG.interaction.
         // ================= 移动端运行时 (v17.6.5-m) =================
         const IS_MOBILE = (window.matchMedia && (window.matchMedia('(max-width: 760px)').matches || window.matchMedia('(hover: none) and (pointer: coarse)').matches)) || /Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(navigator.userAgent);
         window.IS_MOBILE = IS_MOBILE;
+        if(/MicroMessenger/i.test(navigator.userAgent)){const w=document.createElement('div');w.style.cssText='position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:9999;background:rgba(120,20,20,.94);color:#ffe9c7;font-size:15px;padding:10px 16px;border-radius:10px;border:1px solid #e8b44a;max-width:92vw;text-align:center;pointer-events:none';w.textContent='⚠ 你正在微信内打开：摄像头手势可能无法使用 → 点右上角「···」选择“在浏览器打开”';document.body.appendChild(w);setTimeout(()=>{w.style.display='none'},15000);}
         if (IS_MOBILE) {
             CONFIG.particles.count = 700;
             CONFIG.particles.dustCount = 1000;
