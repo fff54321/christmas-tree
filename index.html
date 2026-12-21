@@ -627,7 +627,7 @@ window.addEventListener('keydown', (e) => {
         let CAM_STATE = 'idle', camStream = null, camStarting = false;
 
         function camHint() {
-            if (MOT.active && !(STATE.hand && STATE.hand.detected)) {
+            if (MOT.active && CAM_STATE === 'live' && !(STATE.hand && STATE.hand.detected)) {
                 return ' · 手势引擎不可用：请左右「挥手」切换' + (MOT.wave ? '（已识别' + MOT.wave + '次）' : '') + (DET.err ? ' · 错误' + DET.err : '');
             }
             switch (CAM_STATE) {
@@ -874,7 +874,7 @@ window.addEventListener('keydown', (e) => {
         }
         window.__waveFeed = waveFeed;
         function startWaveFallback() {
-            if (MOT.active) return;
+            if (MOT.active || CAM_STATE !== 'live') return;
             MOT.active = true;
             DET.stage += '+wave';
             (function loop() {
@@ -886,7 +886,7 @@ window.addEventListener('keydown', (e) => {
         }
         window.__startWaveFallback = startWaveFallback;
         setInterval(function () {
-            if (!MOT.active && DET.activateAt && Date.now() - DET.activateAt > 9000 && DET.n === 0) startWaveFallback();
+            if (CAM_STATE === 'live' && !MOT.active && DET.activateAt && Date.now() - DET.activateAt > 9000 && DET.n === 0) startWaveFallback();
             if (DET.activateAt && DET.n === 0 && Date.now() - DET.activateAt > 15000 && !window.__LegacyHandsReady) {
                 window.__LegacyHandsReady = 'tried';
                 startLegacyHands().catch(function (e) { console.warn('legacy auto failed', e); });
